@@ -1,0 +1,8 @@
+Сайт-портфолио (GitHub Pages): [вставить ссылку https://ИМЯ.github.io/portfolio/]
+Репозиторий GitHub: [вставить ссылку https://github.com/ИМЯ/portfolio]
+
+Проекты:
+- Орбитальный улов: [ссылка на сайт]/orbital.html
+- Журнал странника: [ссылка на сайт]/journal.html
+- Ритм недели (сайт): https://script.google.com/macros/s/AKfycbxAlhE6nuOOxzw8e8raAXxOhbIAGfVN1WNx8mI2jAF7y1juCrlLSgWiKStX5Ox7hCff_A/exec
+- Ритм недели (бот): https://t.me/RitmNedeli482Bot

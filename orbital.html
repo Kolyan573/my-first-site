@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Орбитальный улов</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#0a1020;color:#f2f5ff;font:16px/1.5 system-ui,sans-serif}
+main{width:min(900px, calc(100% - 32px));margin:36px auto}
+header{margin-bottom:20px}
+.kicker{color:#7ee9cc;font-weight:700;font-size:.8rem;letter-spacing:.18em;text-transform:uppercase}
+h1{font-size:clamp(2rem,6vw,4rem);line-height:1;margin:8px 0 12px;letter-spacing:-.05em}
+p{margin:0;color:#bcc8e2}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:10px}
+.stats div{border:1px solid #293755;background:#151e33;padding:8px 12px;border-radius:10px}
+.stats span{display:block;color:#bbc8e2;font-size:.8rem}
+.stats output{font-size:1.35rem;font-weight:750;color:#7ee9cc}
+#field{height:clamp(250px,48vh,400px);position:relative;overflow:hidden;border:1px solid #384767;border-radius:16px;background:radial-gradient(ellipse at 70% 90%,#233758,transparent 73%),#0e162a}
+#field::before{content:"";position:absolute;inset:0;background:radial-gradient(circle,#9eb5db66 1px,transparent 1.5px) 2px 6px/39px 43px,radial-gradient(circle,#7ee9cc55 1px,transparent 1.5px) 8px 14px/71px 59px;pointer-events:none}
+button{font:inherit;font-weight:750;cursor:pointer;border:0}
+button:focus-visible{outline:3px solid #fff;outline-offset:3px}
+#target{position:absolute;width:58px;height:58px;border-radius:50%;background:#7ee9cc;color:#0b3029;font-size:30px;box-shadow:0 0 24px #7ee9cc66}
+#target.hazard{background:#ff948b;color:#401613;box-shadow:0 0 24px #ff948b66}
+.panel{position:absolute;inset:0;display:grid;place-content:center;text-align:center;padding:24px;background:#0e162a95}
+.panel strong{font-size:clamp(1.4rem,5vw,2.1rem)}
+[hidden]{display:none!important}
+.controls{margin-top:14px;display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+#start{padding:10px 20px;border-radius:9px;background:#7ee9cc;color:#0b3029}
+#restart{padding:10px 16px;border:1px solid #475776;border-radius:9px;background:#151e33;color:#f2f5ff}
+#feedback{min-height:1.5em}
+</style>
+</head>
+<body>
+<main>
+<header>
+<div class="kicker">Браузерная аркада</div>
+<h1>Орбитальный улов</h1>
+<p>Набери 12 очков за 25 секунд. Лови кристаллы ◆ и пропускай астероиды ×.</p>
+</header>
+<section class="stats" aria-label="Состояние игры">
+<div><span>Очки</span><output id="score">0 / 12</output></div>
+<div><span>Жизни</span><output id="lives">3</output></div>
+<div><span>Время</span><output id="time">25 с</output></div>
+<div><span>Серия</span><output id="streak">0 / 3</output></div>
+</section>
+<section id="field" aria-label="Игровое поле">
+<button id="target" type="button" hidden>◆</button>
+<div id="panel" class="panel"><strong id="message">Готов к старту?</strong><p id="detail">Три кристалла подряд дают бонусное очко.</p></div>
+</section>
+<div class="controls">
+<button id="start" type="button">Начать игру</button>
+<button id="restart" type="button" hidden>Начать заново</button>
+<p id="feedback" aria-live="polite"></p>
+</div>
+</main>
+<script>
+const goal = 12;
+const roundSeconds = 25;
+const field = document.querySelector('#field');
+const target = document.querySelector('#target');
+const panel = document.querySelector('#panel');
+const start = document.querySelector('#start');
+const restart = document.querySelector('#restart');
+const feedback = document.querySelector('#feedback');
+
+let score = 0;
+let lives = 3;
+let streak = 0;
+let playing = false;
+let hazard = false;
+let turn = 0;
+let deadline = 0;
+let clockId;
+let targetId;
+
+function render() {
+  const secondsLeft = Math.max(0, Math.ceil((deadline - performance.now()) / 1000));
+  document.querySelector('#score').textContent = score + ' / ' + goal;
+  document.querySelector('#lives').textContent = lives;
+  document.querySelector('#time').textContent = secondsLeft + ' с';
+  document.querySelector('#streak').textContent = streak + ' / 3';
+}
+
+function finishRound(message) {
+  playing = false;
+  clearInterval(clockId);
+  clearTimeout(targetId);
+  target.hidden = true;
+  panel.hidden = false;
+  document.querySelector('#message').textContent = message;
+  document.querySelector('#detail').textContent = 'Итог: ' + score + ' из ' + goal + ' очков.';
+  restart.focus();
+}
+
+function checkTime() {
+  if (performance.now() < deadline) return false;
+  render();
+  finishRound('Время вышло');
+  return true;
+}
+
+function showTarget() {
+  clearTimeout(targetId);
+  turn += 1;
+  hazard = turn % 4 === 0;
+  target.hidden = false;
+  target.classList.toggle('hazard', hazard);
+  target.textContent = hazard ? '×' : '◆';
+  target.setAttribute('aria-label', hazard ? 'Астероид' : 'Поймать кристалл');
+  const maxX = Math.max(0, field.clientWidth - target.offsetWidth - 16);
+  const maxY = Math.max(0, field.clientHeight - target.offsetHeight - 16);
+  target.style.left = (8 + Math.floor(Math.random() * maxX)) + 'px';
+  target.style.top = (8 + Math.floor(Math.random() * maxY)) + 'px';
+  targetId = setTimeout(() => {
+    if (checkTime()) return;
+    if (!hazard) {
+      streak = 0;
+      feedback.textContent = 'Кристалл пропущен. Серия сброшена.';
+    }
+    render();
+    showTarget();
+  }, hazard ? 900 : 1700);
+}
+
+function hitTarget() {
+  if (!playing || checkTime()) return;
+  if (hazard) {
+    lives -= 1;
+    streak = 0;
+    feedback.textContent = 'Столкновение с астероидом. −1 жизнь.';
+  } else {
+    score += 1;
+    streak += 1;
+    feedback.textContent = 'Кристалл пойман. +1 очко.';
+    if (streak === 3) {
+      score += 1;
+      streak = 0;
+      feedback.textContent = 'Комбо! +2 очка за последний кристалл.';
+    }
+  }
+
+  render();
+  if (score >= goal) {
+    finishRound('Победа!');
+  } else if (lives === 0) {
+    finishRound('Жизни закончились');
+  } else {
+    showTarget();
+  }
+}
+
+function startRound() {
+  clearInterval(clockId);
+  clearTimeout(targetId);
+  score = 0;
+  lives = 3;
+  streak = 0;
+  turn = 0;
+  playing = true;
+  deadline = performance.now() + roundSeconds * 1000;
+  feedback.textContent = '';
+  panel.hidden = true;
+  start.hidden = true;
+  restart.hidden = false;
+  showTarget();
+  render();
+  clockId = setInterval(() => {
+    if (!checkTime()) render();
+  }, 100);
+}
+
+window.addEventListener('resize', () => {
+  if (!playing) return;
+  target.style.left = Math.min(target.offsetLeft, field.clientWidth - target.offsetWidth) + 'px';
+  target.style.top = Math.min(target.offsetTop, field.clientHeight - target.offsetHeight) + 'px';
+});
+
+start.addEventListener('click', startRound);
+restart.addEventListener('click', startRound);
+target.addEventListener('click', hitTarget);
+</script>
+</body>
+</html>

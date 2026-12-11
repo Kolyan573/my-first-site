@@ -1,0 +1,41 @@
+// Общий учебный журнал. В публичной версии используйте вымышленные данные.
+const HABITS = ['id','name','active','created_at','kind'];
+const CHECKS = ['habit_id','date','done'];
+function owner_(){const who=Session.getActiveUser().getEmail();if(!who||who!==Session.getEffectiveUser().getEmail())throw Error('Требуется запуск владельцем.');}
+function setupProject(){
+  owner_();const db=SpreadsheetApp.getActiveSpreadsheet();if(!db)throw Error('Откройте редактор из таблицы.');
+  [['Habits',HABITS],['Checks',CHECKS]].forEach(([name,cols])=>{
+    const sh=db.getSheetByName(name)||db.insertSheet(name);if(!sh.getLastRow())sh.appendRow(cols);
+    const head=sh.getRange(1,1,1,cols.length).getValues()[0];if(cols.some((v,i)=>head[i]!==v))throw Error('Проверьте заголовки '+name);
+    sh.setFrozenRows(1);sh.getRange(1,1,1,cols.length).setBackground('#164e50').setFontColor('#ffffff').setFontWeight('bold');sh.autoResizeColumns(1,cols.length);if(name==='Habits')sh.setColumnWidth(2,270);
+  });
+  const p=PropertiesService.getScriptProperties();p.setProperty('SPREADSHEET_ID',db.getId());if(!p.getProperty('HOOK_KEY'))p.setProperty('HOOK_KEY',Utilities.getUuid()+Utilities.getUuid());
+}
+function doGet(){return HtmlService.createHtmlOutputFromFile('Index').setTitle('Ритм недели · Smart Tracker').addMetaTag('viewport','width=device-width, initial-scale=1');}
+function repo_(){
+  const id=PropertiesService.getScriptProperties().getProperty('SPREADSHEET_ID');if(!id)throw Error('Владелец ещё не выполнил setupProject.');
+  const db=SpreadsheetApp.openById(id),items=db.getSheetByName('Habits'),checks=db.getSheetByName('Checks'),tz=db.getSpreadsheetTimeZone();
+  return {today:Utilities.formatDate(new Date(),tz,'yyyy-MM-dd'),items:items.getDataRange().getValues().slice(1),checks:checks.getDataRange().getValues().slice(1).map(r=>[String(r[0]),r[1] instanceof Date?Utilities.formatDate(r[1],tz,'yyyy-MM-dd'):String(r[1]),r[2]]),
+  add(name,kind){items.appendRow([Utilities.getUuid(),/^[=']/.test(name)?"'"+name:name,true,new Date(),kind]);},mark(id,day){checks.appendRow([id,day,true]);},unmark(idx){idx.slice().reverse().forEach(i=>checks.deleteRow(i+2));}};
+}
+function locked_(work){const lock=LockService.getScriptLock();lock.waitLock(20000);try{return work();}finally{try{SpreadsheetApp.flush();}finally{lock.releaseLock();}}}
+function days_(today){return Array.from({length:7},(_,i)=>{const d=new Date(today+'T12:00:00Z');d.setUTCDate(d.getUTCDate()-6+i);return d.toISOString().slice(0,10);});}
+function snapshot_(db){
+  const days=days_(db.today),history=new Map();db.checks.forEach(([id,day,done])=>{if(done!==true||day>db.today||!/^\d{4}-\d{2}-\d{2}$/.test(day))return;if(!history.has(id))history.set(id,new Set());history.get(id).add(day);});
+  const items=db.items.filter(r=>r[2]===true).map(r=>{const id=String(r[0]),dates=history.get(id)||new Set(),kind=r[4]==='TASK'?'TASK':'HABIT';return {id,name:String(r[1]),kind,done:kind==='TASK'?dates.size>0:dates.has(db.today),week:days.map(d=>dates.has(d)),count:days.filter(d=>dates.has(d)).length};});return {today:db.today,days,items};
+}
+function cleanName_(s){if(typeof s!=='string')throw Error('Введите название.');s=s.trim().replace(/\s+/g,' ');if(!s||s.length>80)throw Error('Введите от 1 до 80 символов.');return s;}
+function create_(db,name,kind){if(!['HABIT','TASK'].includes(kind))throw Error('Неизвестный тип записи.');db.add(cleanName_(name),kind);}
+function change_(db,id){const row=db.items.find(r=>String(r[0])===id&&r[2]===true);if(!row)throw Error('Запись не найдена.');const idx=[];db.checks.forEach(([k,date,done],i)=>{if(k===id&&done===true&&(row[4]==='TASK'?date<=db.today:date===db.today))idx.push(i);});if(idx.length)db.unmark(idx);else db.mark(id,db.today);}
+function getHabits(){return locked_(()=>snapshot_(repo_()));}
+function addHabit(name,kind){return locked_(()=>{create_(repo_(),name,kind||'HABIT');return snapshot_(repo_());});}
+function toggleHabit(id){return locked_(()=>{change_(repo_(),id);return snapshot_(repo_());});}
+function exportText_(s){const h=s.items.filter(i=>i.kind==='HABIT'),t=s.items.filter(i=>i.kind==='TASK');return ['Проанализируй журнал за '+s.days[0]+' — '+s.today+'.','','Привычки (дней с отметкой за 7 дней):',...h.map(i=>'• '+i.name+' — '+i.count+'/7'),...(h.length?[]:['Пока нет привычек.']),'','Разовые задачи (текущее состояние):',...t.map(i=>'• '+i.name+' — '+(i.done?'выполнена':'в работе')),...(t.length?[]:['Пока нет задач.']),'','Что получается лучше всего? Где есть пропуски? Предложи один небольшой шаг на следующую неделю.'].join('\n');}
+function exportForAI(){return exportText_(getHabits());}
+function listText_(s){return s.items.length?['Сегодня · '+s.today,'',...s.items.map((x,i)=>(x.done?'✅':'⬜')+' '+(i+1)+'. '+x.name+(x.kind==='TASK'?' [задача]':'')),'','/done номер — изменить отметку'].join('\n'):'Список пока пуст. Начните с /add Читать 20 минут.';}
+function command_(input,open){const m=String(input||'').trim().match(/^\/([a-z]+)(?:@[\w]+)?(?:\s+([\s\S]*))?$/i);if(!m)return 'Используйте /start для списка команд.';const op=m[1].toLowerCase(),arg=(m[2]||'').trim();if(op==='start'||op==='help')return 'Ритм недели\n\n/list — список\n/add текст — привычка\n/task текст — задача\n/done номер — изменить отметку\n/ai — экспорт';const db=open(),state=snapshot_(db);if(op==='list')return listText_(state);if(op==='ai')return exportText_(state);if(op==='add'||op==='task'){if(!arg||arg.length>80)return 'Введите название от 1 до 80 символов.';create_(db,arg,op==='task'?'TASK':'HABIT');return 'Добавлено: '+cleanName_(arg)+'\n/list — показать список';}if(op==='done'){const n=Number(arg);if(!/^[1-9]\d*$/.test(arg)||!Number.isSafeInteger(n)||n>state.items.length)return 'Нет такого номера. Отправьте /list.';change_(db,state.items[n-1].id);return listText_(snapshot_(open()));}return 'Неизвестная команда. Отправьте /start.';}
+function api_(method,payload){const token=PropertiesService.getScriptProperties().getProperty('TELEGRAM_TOKEN');if(!token)throw Error('Заполните TELEGRAM_TOKEN в свойствах скрипта.');let response;try{response=UrlFetchApp.fetch('https://api.telegram.org/bot'+token+'/'+method,{method:'post',contentType:'application/json',payload:JSON.stringify(payload||{}),muteHttpExceptions:true});}catch(e){throw Error('Не удалось связаться с Telegram.');}const out=JSON.parse(response.getContentText());if(!out.ok)throw Error('Ошибка Telegram '+method+' (код '+out.error_code+').');return out.result;}
+function hookUrl_(){const p=PropertiesService.getScriptProperties(),url=(p.getProperty('WEB_APP_URL')||'').trim(),key=p.getProperty('HOOK_KEY');if(!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(url)||!key)throw Error('Проверьте WEB_APP_URL и выполните setupProject.');return url+'?hook='+encodeURIComponent(key);}
+function setTelegramWebhook(){owner_();api_('setWebhook',{url:hookUrl_(),max_connections:1,allowed_updates:['message']});console.log('Webhook установлен.');}
+function checkTelegramWebhook(){owner_();const x=api_('getWebhookInfo');console.log(JSON.stringify({correctUrl:x.url===hookUrl_(),pending:x.pending_update_count,lastError:x.last_error_message||null,lastErrorTime:x.last_error_date||null}));}
+function doPost(e){const ok=()=>HtmlService.createHtmlOutput('ok');const p=PropertiesService.getScriptProperties(),key=p.getProperty('HOOK_KEY');if(!key||!e||(!e.parameter||e.parameter.hook!==key))return ok();const u=JSON.parse(e.postData.contents),m=u.message;if(!Number.isSafeInteger(u.update_id)||!m||!m.chat||typeof m.text!=='string')return ok();const reply=locked_(()=>{const seen=JSON.parse(p.getProperty('RECENT_UPDATES')||'[]');if(seen.includes(u.update_id))return null;const result=command_(m.text,repo_);SpreadsheetApp.flush();p.setProperty('RECENT_UPDATES',JSON.stringify(seen.concat(u.update_id).slice(-200)));return result;});if(reply){const chars=Array.from(reply);for(let i=0;i<chars.length;i+=2000)api_('sendMessage',{chat_id:m.chat.id,text:chars.slice(i,i+2000).join('')});}return ok();}
